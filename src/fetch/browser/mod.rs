@@ -271,15 +271,17 @@ impl Tier2 {
         // without spawning a `bladebro state tabs` subprocess. Fall back to `ping`
         // only when the lane is cold and needs Chrome booted first.
         let harvesting = harvest_configured();
+        let ssrf_guard_required = !crate::fetch::guards::private_egress_allowed();
+        let attach_sensor = harvesting || ssrf_guard_required;
         let mut sensor = None;
         let mut harvest_note = String::new();
-        if harvesting && ONE_COMMAND_RENDER {
+        if attach_sensor && ONE_COMMAND_RENDER {
             // Workaround (see ONE_COMMAND_RENDER): no browser outlives a command,
             // so there is nothing to attach to before the render's own command.
             harvest_note =
                 "network capture is off on Windows: each Bladebro command starts its own browser"
                     .into();
-        } else if harvesting {
+        } else if attach_sensor {
             let left = budget.saturating_sub(started.elapsed());
             if left < Duration::from_secs(2) {
                 return Err(format!(
@@ -313,6 +315,13 @@ impl Tier2 {
                     },
                     Err(error) => harvest_note = format!("the lane did not start: {error}"),
                 }
+            }
+            // Fail closed when SSRF guarding is required and the CDP Fetch
+            // interceptor could not attach, preventing unguarded navigation.
+            if ssrf_guard_required && sensor.is_none() {
+                return Err(format!(
+                    "tier-2 SSRF guard refused unguarded render: {harvest_note}"
+                ));
             }
         }
         let remaining = budget.saturating_sub(started.elapsed());

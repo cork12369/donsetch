@@ -402,15 +402,19 @@ pub async fn install_native(force: bool, verbose: bool) -> Result<InstallOutcome
 /// `[browser] bladebro_path`, `[state] no_disk_state`, and test runners.
 pub async fn ensure_auto_installed() -> Option<PathBuf> {
     let cfg = crate::config::cfg();
+    // Hardened fork default: never silently download upstream Bladebro at
+    // runtime unless explicitly opted in via DONSETCH_AUTO_BLADEBRO=1 (or
+    // invoked directly via `donsetch browser install`).
+    let has_custom_base = custom_releases_base().is_some();
     if cfg.browser.tier == BrowserTier::Off
         || !cfg.browser.bladebro_path.trim().is_empty()
         || cfg.state.no_disk_state
         || env_truthy("DONSETCH_NO_AUTO_BLADEBRO")
+        || (!has_custom_base && !env_truthy("DONSETCH_AUTO_BLADEBRO"))
     {
         return None;
     }
 
-    let has_custom_base = custom_releases_base().is_some();
     if !has_custom_base && (cfg!(test) || std::env::var_os("NEXTEST").is_some()) {
         return None;
     }

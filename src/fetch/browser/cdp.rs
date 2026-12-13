@@ -146,6 +146,24 @@ pub struct Sensor {
     task: tokio::task::JoinHandle<Captured>,
 }
 
+/// Pre-flight SSRF & local-rule gate for CDP `Fetch.requestPaused` events in
+/// Tier-2 Bladebro lanes. Allows non-network browser internal schemes (`about:`,
+/// `data:`, `blob:`, `chrome:`), and validates every `http`/`https` URL before
+/// Chrome dials it so hostile sites cannot trigger blind SSRF against loopback,
+/// LAN, or cloud metadata endpoints.
+pub(crate) async fn fetch_request_allowed(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("about:")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("chrome:")
+        || lower.starts_with("chrome-extension:")
+    {
+        return true;
+    }
+    crate::fetch::guards::ensure_url_safe(url).await.is_ok()
+}
+
 /// Upper bound on parking the warm tab to `about:blank` + GC (typically 10-25 ms).
 const PARK_TIMEOUT: Duration = Duration::from_millis(180);
 
@@ -186,6 +204,30 @@ impl Sensor {
                 Ok(Ok(()))
             ) {
                 captured.note = "the lane's DevTools socket closed on enable".into();
+                return captured;
+            }
+            let ssrf_guard_active = !crate::fetch::guards::private_egress_allowed();
+            if ssrf_guard_active
+                && !matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        ws.send(Message::Text(
+                            json!({
+                                "id": 1,
+                                "method": "Fetch.enable",
+                                "params": {
+                                    "patterns": [{ "urlPattern": "*", "requestStage": "Request" }]
+                                }
+                            })
+                            .to_string()
+                            .into(),
+                        )),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                )
+            {
+                captured.note = "the lane's DevTools socket closed on Fetch.enable".into();
                 return captured;
             }
             let mut wire = Wire::default();
@@ -286,8 +328,50 @@ impl Sensor {
                         }
                     }
                     Some("Network.loadingFailed") => wire.on_loading_failed(&event),
+                    Some("Fetch.requestPaused") => {
+                        if let Some(req_id) = event
+                            .pointer("/params/requestId")
+                            .and_then(Value::as_str)
+                        {
+                            let req_url = event
+                                .pointer("/params/request/url")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let allowed = fetch_request_allowed(req_url).await;
+                            let id = wire.alloc_id();
+                            let cmd = if allowed {
+                                json!({
+                                    "id": id,
+                                    "method": "Fetch.continueRequest",
+                                    "params": { "requestId": req_id },
+                                })
+                            } else {
+                                json!({
+                                    "id": id,
+                                    "method": "Fetch.failRequest",
+                                    "params": {
+                                        "requestId": req_id,
+                                        "errorReason": "BlockedByClient",
+                                    },
+                                })
+                            };
+                            let _ = ws.send(Message::Text(cmd.to_string().into())).await;
+                        }
+                    }
                     _ => {}
                 }
+            }
+            if ssrf_guard_active {
+                let dis_fetch_id = wire.alloc_id();
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    ws.send(Message::Text(
+                        json!({ "id": dis_fetch_id, "method": "Fetch.disable" })
+                            .to_string()
+                            .into(),
+                    )),
+                )
+                .await;
             }
             // Drop Chrome's 12 MiB Network buffer before parking/closing.
             let dis_id = wire.alloc_id();
@@ -1340,5 +1424,18 @@ mod tests {
             wire.nav_events[1].redirect_from.as_deref(),
             Some("https://material.angular.io/components")
         );
+    }
+
+    #[tokio::test]
+    async fn fetch_request_allowed_blocks_private_targets_and_allows_internal_schemes() {
+        assert!(fetch_request_allowed("about:blank").await);
+        assert!(fetch_request_allowed("data:text/plain,hello").await);
+        assert!(fetch_request_allowed("blob:https://example.com/123").await);
+        assert!(!fetch_request_allowed("http://127.0.0.1:3002/health").await);
+        assert!(!fetch_request_allowed("http://localhost:9377/").await);
+        assert!(!fetch_request_allowed("http://169.254.169.254/latest/meta-data/").await);
+        assert!(!fetch_request_allowed("http://192.168.101.1/").await);
+        assert!(!fetch_request_allowed("file:///etc/passwd").await);
+        assert!(fetch_request_allowed("https://1.1.1.1/").await);
     }
 }

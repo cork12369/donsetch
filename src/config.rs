@@ -241,7 +241,7 @@ section!(BrowserSection {
     /// same extractor, wall detector and content contract as any other answer.
     /// `off`: the local engine is the whole system (and no browser is ever
     /// launched for a fetch). `donsetch browser off` writes this.
-    tier: BrowserTier = BrowserTier::Auto,
+    tier: BrowserTier = BrowserTier::Off,
     /// Bladebro browsers kept for tier 2 (1..=4). One browser serves one page
     /// at a time, so a parallel batch queues behind the pool instead of
     /// stomping one tab.
@@ -275,8 +275,8 @@ section!(BrowserSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserTier {
-    #[default]
     Auto,
+    #[default]
     Off,
 }
 
