@@ -72,6 +72,14 @@ fn trusted_roots() -> &'static [reqwest::Certificate] {
 /// once per process, on the first call, after the config is installed. A root
 /// that does not parse is left out, never the client.
 pub fn with_trusted_roots(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    with_trusted_roots_unfiltered(builder)
+        .dns_resolver(std::sync::Arc::new(crate::egress::dns::GuardedReqwestResolver))
+}
+
+/// Same trust store as [`with_trusted_roots`] without the public-only DNS
+/// filter, strictly for operator-configured loopback/LAN endpoints (local
+/// SearXNG or explicit `browser.cdp_url`).
+pub fn with_trusted_roots_unfiltered(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     trusted_roots()
         .iter()
         .cloned()

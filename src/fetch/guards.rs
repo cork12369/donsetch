@@ -221,18 +221,14 @@ pub(crate) fn validate_url_basic_with_policy(
 ///   justified offline-only path (no DNS, no network) and is used
 ///   by the fetch tier's initial literal check.
 ///
-/// # DNS rebinding / TOCTOU limitation
+/// # DNS rebinding / TOCTOU defense
 ///
-/// This is a point-in-time check. DNS can change between this
-/// validation and the actual TCP connect (DNS rebinding / TOCTOU).
-/// The old transport re-validated resolved addresses at connect time;
-/// that layer is gone (the wire is the engine, which resolves on its
-/// own), so the guard is the app-side DNS check. Full DNS pinning
-/// (forcing the dial onto the validated addresses) is still not
-/// implemented. Redirect targets ARE re-validated before they are dialed:
-/// on the app's own hop loop per hop via `validate_redirect_url` (sync),
-/// and on engine-followed chains via the hop consult that re-runs the same
-/// sync gate (`fetch::client::doc_fetch` / `wire_once`).
+/// `ensure_url_safe` is the app-side pre-check before dialing. Connect-time
+/// DNS pinning is enforced by `donsetch_fetch::envelope::GuardedResolver` on
+/// Tier-1 fetches and by `crate::egress::dns::GuardedReqwestResolver` on
+/// outbound `reqwest` clients. Redirect targets ARE re-validated before they
+/// are dialed: on the app's own hop loop per hop via `validate_redirect_url`,
+/// and on engine-followed chains via the hop consult (`doc_fetch`/`wire_once`).
 pub async fn ensure_url_safe(url_str: &str) -> Result<url::Url, crate::error::FetchError> {
     let allow_private_egress = private_egress_allowed();
     let url = validate_url_basic_with_policy(url_str, allow_private_egress, crate::rules::rules())?;

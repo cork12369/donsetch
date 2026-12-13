@@ -174,6 +174,41 @@ fn store(host: &str, port: u16, addrs: &[SocketAddr], ttl: Duration) {
     );
 }
 
+/// Dial-time SSRF-pinning resolver for `reqwest` clients.
+///
+/// Resolves through the shared DNS cache and filters out any private,
+/// loopback, link-local, CGNAT, or reserved IP unless `allow_private_egress`
+/// is explicitly enabled — closing DNS-rebinding TOCTOU between an app-side
+/// pre-check and `reqwest`'s own TCP connect.
+pub struct GuardedReqwestResolver;
+
+impl reqwest::dns::Resolve for GuardedReqwestResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs = resolve(&host, 0).await.map_err(|e| {
+                Box::new(std::io::Error::other(e.to_string()))
+                    as Box<dyn std::error::Error + Send + Sync>
+            })?;
+            if crate::fetch::guards::private_egress_allowed() {
+                return Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs);
+            }
+            let kept: Vec<SocketAddr> = addrs
+                .into_iter()
+                .filter(|addr| !crate::fetch::guards::is_ssrf_resolved_ip(&addr.ip()))
+                .collect();
+            if kept.is_empty() {
+                let err = std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("blocked: {host} resolves only to private/loopback addresses"),
+                );
+                return Err(Box::new(err) as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Ok(Box::new(kept.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
 /// Test-only: `resolve` answers `host:port` with `addrs` from the cache for
 /// the configured TTL, as after a lookup, so a test can give a name an
 /// address on every platform.
@@ -284,5 +319,32 @@ mod tests {
         }
         let len = lock().len();
         assert!(len <= MAX_ENTRIES, "cache grew to {len} entries");
+    }
+
+    #[tokio::test]
+    async fn guarded_reqwest_resolver_blocks_private_and_allows_public() {
+        use reqwest::dns::Resolve as _;
+        remember(
+            "rebind-private.test",
+            0,
+            &["127.0.0.1:0".parse().unwrap(), "192.168.101.1:0".parse().unwrap()],
+        );
+        remember(
+            "rebind-public.test",
+            0,
+            &["1.1.1.1:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()],
+        );
+        let resolver = GuardedReqwestResolver;
+        let priv_name: reqwest::dns::Name = "rebind-private.test".parse().unwrap();
+        let err = resolver.resolve(priv_name).await;
+        assert!(err.is_err(), "private-only host must be refused at dial time");
+
+        let pub_name: reqwest::dns::Name = "rebind-public.test".parse().unwrap();
+        let kept: Vec<SocketAddr> = resolver
+            .resolve(pub_name)
+            .await
+            .expect("public address must survive filtering")
+            .collect();
+        assert_eq!(kept, vec!["1.1.1.1:0".parse::<SocketAddr>().unwrap()]);
     }
 }

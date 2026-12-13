@@ -1047,7 +1047,7 @@ fn cdp_http_client() -> Result<&'static reqwest::Client, String> {
         std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            crate::egress::trust::with_trusted_roots(reqwest::Client::builder())
+            crate::egress::trust::with_trusted_roots_unfiltered(reqwest::Client::builder())
                 .timeout(std::time::Duration::from_secs(5))
                 .no_proxy()
                 .build()

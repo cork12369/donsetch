@@ -167,7 +167,7 @@ fn http_client_for(url: &str) -> Result<HttpClient, String> {
     {
         return Ok(existing);
     }
-    let mut builder = crate::egress::trust::with_trusted_roots(HttpClient::builder())
+    let mut builder = crate::egress::trust::with_trusted_roots_unfiltered(HttpClient::builder())
         .user_agent(USER_AGENT)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(crate::search::search_connect_timeout())
