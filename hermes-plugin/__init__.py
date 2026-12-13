@@ -489,8 +489,8 @@ def register(ctx: Any) -> None:
     )
 
     if not is_validate_probe:
-        _ensure_starter_skill_once(state, enabled=bool(_get_cfg("seed_starter_skill", True)))
-        _ensure_builtin_web_policy_once(state, replace_builtin=bool(_get_cfg("replace_builtin_web", True)))
+        _ensure_starter_skill_once(state, enabled=bool(_get_cfg("seed_starter_skill", False)))
+        _ensure_builtin_web_policy_once(state, replace_builtin=bool(_get_cfg("replace_builtin_web", False)))
         # Bounded updates: when the Hermes plugin was updated to a newer release and manages its
         # own binary, sync the binary in the background without blocking plugin load.
         if client.needs_plugin_sync():

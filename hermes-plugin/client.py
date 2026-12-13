@@ -274,12 +274,12 @@ class DonSeTchClient:
         return str(val).strip() if val else ""
 
     def auto_install_enabled(self) -> bool:
-        val = self._get_config("auto_install", True)
-        return bool(val) if val is not None else True
+        val = self._get_config("auto_install", False)
+        return bool(val) if val is not None else False
 
     def sync_with_plugin_enabled(self) -> bool:
-        val = self._get_config("sync_with_plugin", True)
-        return bool(val) if val is not None else True
+        val = self._get_config("sync_with_plugin", False)
+        return bool(val) if val is not None else False
 
     def auto_update_enabled(self) -> bool:
         val = self._get_config("auto_update", False)

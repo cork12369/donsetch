@@ -28,7 +28,7 @@ from typing import Any, Callable, Optional
 
 logger = logging.getLogger("donsetch.binary")
 
-REPO = "dondai44423/donsetch"
+REPO = os.environ.get("DONSETCH_REPO", "cork12369/donsetch")
 RELEASES_ATOM = f"https://github.com/{REPO}/releases.atom"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_DOWNLOAD = f"https://github.com/{REPO}/releases/download"
