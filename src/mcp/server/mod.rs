@@ -380,7 +380,7 @@ pub async fn handle_with_cancel(
             progress_token,
             progress_tx,
         };
-        let result = call_tool_ctx(daemon, &params, Some(ctx)).await;
+        let result = isolate_tool_call(call_tool_ctx(daemon, &params, Some(ctx))).await;
         // Deregister + stop forwarding progress. The forwarder ends at
         // the cancel, or when ptx drops : it moved into ctx, dropped at
         // await end.
@@ -470,6 +470,29 @@ fn initialize(params: &Value) -> Value {
             "version": tools::SERVER_VERSION
         }
     })
+}
+
+/// Run a tool call future behind `catch_unwind` so an unexpected panic in a
+/// single page parser or adapter returns a JSON-RPC `-32603` internal error
+/// instead of aborting the persistent MCP daemon.
+async fn isolate_tool_call<F>(fut: F) -> Result<Value, (i64, String)>
+where
+    F: std::future::Future<Output = Result<Value, (i64, String)>>,
+{
+    match futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(fut)).await {
+        Ok(res) => res,
+        Err(payload) => {
+            let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unexpected panic".to_string()
+            };
+            crate::diag!("[mcp] isolated tool panic: {msg}");
+            Err((-32603, format!("internal tool error (panic isolated): {msg}")))
+        }
+    }
 }
 
 pub(crate) async fn call_tool(
@@ -702,5 +725,18 @@ mod prober_lifecycle_tests {
         assert!(!abort.is_finished());
         drop(daemon);
         wait_finished(&abort).await;
+    }
+
+    #[tokio::test]
+    async fn isolate_tool_call_converts_panic_into_jsonrpc_internal_error() {
+        let res = super::isolate_tool_call(async {
+            panic!("boom on hostile page");
+            #[allow(unreachable_code)]
+            Ok(serde_json::json!({}))
+        })
+        .await;
+        let err = res.expect_err("panic must return JSON-RPC error instead of unwinding");
+        assert_eq!(err.0, -32603);
+        assert!(err.1.contains("boom on hostile page"), "got: {}", err.1);
     }
 }

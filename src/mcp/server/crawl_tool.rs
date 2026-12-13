@@ -814,17 +814,18 @@ pub(super) fn render_crawl_result(
     }
     if requested_mode != CrawlMode::Content {
         structured["map"] = json!(result.map);
-    } else {
-        structured.as_object_mut().unwrap().remove("inventory");
+    } else if let Some(obj) = structured.as_object_mut() {
+        obj.remove("inventory");
     }
-    if structured["unchanged_pages"] == 0 {
-        structured
-            .as_object_mut()
-            .unwrap()
-            .remove("unchanged_pages");
+    if structured["unchanged_pages"] == 0
+        && let Some(obj) = structured.as_object_mut()
+    {
+        obj.remove("unchanged_pages");
     }
     if requested_mode == CrawlMode::Map {
-        structured.as_object_mut().unwrap().remove("pages");
+        if let Some(obj) = structured.as_object_mut() {
+            obj.remove("pages");
+        }
         structured["mode"] = json!("map");
         structured["discovered"] = json!(result.map.len());
         if crawl_complete(result, requested_mode) {

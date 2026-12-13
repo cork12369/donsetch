@@ -174,7 +174,7 @@ codegen-units = 16
 lto = "thin"
 codegen-units = 16
 strip = true
-panic = "abort"
+panic = "unwind"
 
 # What the release pipeline builds and ships. No LTO: opt-level 3 with 16
 # codegen units is the whole cost, and the payload gates prove the result runs.
